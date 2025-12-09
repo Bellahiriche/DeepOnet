@@ -40,11 +40,11 @@ class DeepONet(nn.Module):
         # Initialisation des poids pour donner de bonnes valeurs de départ aux paramètres internes du réseau (les poids  et les biais ) avant que l'entraînement ne commence
         self.apply(self._init_weights) #exécute la fonction sur chacun nn.linear, nnsequential et nn.tanh
 
-    def _init_weights(self, m):
-        if isinstance(m, nn.Linear):
-            nn.init.xavier_normal_(m.weight) 
-            if m.bias is not None:
-                nn.init.zeros_(m.bias)
+    def _init_weights(self, m): # Fonction pour initialiser les couches linéaires
+        if isinstance(m, nn.Linear): # Vérifie si m est une couche linéaire
+            nn.init.xavier_normal_(m.weight) # Initialisation Xavier (meilleure pour les réseaux profonds)
+            if m.bias is not None: # Si la couche possède un biais
+                nn.init.zeros_(m.bias) # On met les biais à zéro
 
     def forward(self, u_input, z_input):
         # u_input: (batch, n_sensors)
@@ -64,12 +64,12 @@ def analytical_solution(x, t, A, k, alpha, L):
 # Génération des donnée
 
 L = 1.0 #longueur de la barre
-T = 0.5 
+T = 0.5 # Durée totale simulée
 alpha = 0.01 #diffusivité thermique du matériau
-N_sensors = 50
-N_functions = 1000  # Augmenté pour voir plus d'exemples
-N_points_per_func = 100
-P_embed = 100
+N_sensors = 50 # Nombre de capteurs pour u0(x)
+N_functions = 1000  # Nombre de solutions différentes générées
+N_points_per_func = 100 # Nombre de points (x,t) interrogés par fonction
+P_embed = 100 # Taille de l'embedding branch et trunk
 
 sensor_points = np.linspace(0, L, N_sensors, dtype=np.float32) #créer un vecteur de points espacées entre 0 et L
 
@@ -112,8 +112,8 @@ dataloader = DataLoader(dataset, batch_size=512, shuffle=True) # Batch size augm
 
 # Entrainement
 
-epochs = 1000 # Augmenté pour permettre la convergence
-learning_rate = 1e-3
+epochs = 1000 # Nombre total d'époques Augmenté pour permettre la convergence
+learning_rate = 1e-3 # Taux d'apprentissage
 
 model = DeepONet(N_sensors, P_embed).to(device)
 criterion = nn.MSELoss() #fonction de perte mesure l’écart moyen entre les valeurs prédites par le modèle et les valeurs vraies
@@ -123,56 +123,56 @@ optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate) # optimiseur 
 scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=50)
 
 print(f"\nDébut de l'entraînement ({epochs} époques)...")
-start_time = time.time()
-loss_history = []
-
+start_time = time.time() # Début du chronomètre
+loss_history = [] # Stockage des pertes
+#  Boucle d'entraînement
 for epoch in range(epochs):
-    model.train()
-    total_loss = 0
+    model.train() # Active le mode entraînement
+    total_loss = 0 # Perte totale de l'époque
     
-    for u_batch, z_batch, y_batch in dataloader:
-        optimizer.zero_grad()
-        y_pred = model(u_batch, z_batch)
-        loss = criterion(y_pred, y_batch)
-        loss.backward()
-        optimizer.step()
-        total_loss += loss.item() * u_batch.size(0)
+    for u_batch, z_batch, y_batch in dataloader: # Pour chaque mini-batch
+        optimizer.zero_grad() # Réinitialise les gradients
+        y_pred = model(u_batch, z_batch) # Prédiction réseau
+        loss = criterion(y_pred, y_batch) # Calcule la perte
+        loss.backward() # Rétropropagation
+        optimizer.step() # Mise à jour des paramètres
+        total_loss += loss.item() * u_batch.size(0) # Accumule la perte pondérée
 
-    avg_loss = total_loss / len(dataset)
+    avg_loss = total_loss / len(dataset) # Moyenne sur tout le dataset
     loss_history.append(avg_loss)
     
     # Mise à jour du learning rate
-    scheduler.step(avg_loss)
+    scheduler.step(avg_loss) # Peut réduire le learning rate
     
-    if (epoch + 1) % 100 == 0:
+    if (epoch + 1) % 100 == 0: # Affiche tous les 100 epochs
         current_lr = optimizer.param_groups[0]['lr']
         print(f'Epoch [{epoch+1}/{epochs}] | Loss: {avg_loss:.6e} | LR: {current_lr:.2e}')
 
-print(f"Fin. Temps: {time.time() - start_time:.2f}s")
+print(f"Fin. Temps: {time.time() - start_time:.2f}s") # Temps total
 
 # Visualisation
 
-model.eval()
+model.eval() # Mode évaluation (pas de gradients)
 
 # Paramètres de test 
 A_test, k_test = 3.0, 5 
-x_test = np.linspace(0, L, 100)
-t_test = np.linspace(0, T, 100) 
-X_test, T_test = np.meshgrid(x_test, t_test)
+x_test = np.linspace(0, L, 100) # Grille spatiale
+t_test = np.linspace(0, T, 100) # Grille temporelle
+X_test, T_test = np.meshgrid(x_test, t_test) # Grille 2D (100×100)
 
 u0_test = analytical_solution(sensor_points, 0.0, A_test, k_test, alpha, L)
 U_branch_test = torch.from_numpy(np.tile(u0_test, (len(X_test.flatten()), 1))).float().to(device)
 Z_trunk_test = torch.from_numpy(np.vstack([X_test.flatten(), T_test.flatten()]).T).float().to(device)
 
-with torch.no_grad():
-    y_pred_flat = model(U_branch_test, Z_trunk_test).cpu().numpy()
+with torch.no_grad(): # Pas de calcul de gradient
+    y_pred_flat = model(U_branch_test, Z_trunk_test).cpu().numpy() # Prédiction
 
-u_pred_grid = y_pred_flat.reshape(len(t_test), len(x_test))
+u_pred_grid = y_pred_flat.reshape(len(t_test), len(x_test)) # Reshape en grille
 u_true_grid = analytical_solution(X_test, T_test, A_test, k_test, alpha, L)
 
-l2_error = np.linalg.norm(u_pred_grid - u_true_grid) / np.linalg.norm(u_true_grid)
+l2_error = np.linalg.norm(u_pred_grid - u_true_grid) / np.linalg.norm(u_true_grid) # Erreur relative
 
-# VISUALISATION AMÉLIORÉE
+# VISUALISATION 
 plt.figure(figsize=(14, 5))
 
 # Graphique 1: Vraie Solution
